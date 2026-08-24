@@ -30,8 +30,10 @@ import org.glassfish.soteria.cdi.spi.impl.LibertyCDIPerRequestInitializer;
 import org.glassfish.soteria.mechanisms.jaspic.HttpBridgeServerAuthModule;
 import org.glassfish.soteria.mechanisms.jaspic.Jaspic;
 
+import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.spi.BeanManager;
 import jakarta.security.auth.message.config.AuthConfigFactory;
+import jakarta.security.enterprise.authentication.mechanism.http.HttpAuthenticationMechanism;
 import jakarta.servlet.ServletContainerInitializer;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletContextEvent;
@@ -79,7 +81,14 @@ public class SamRegistrationInstaller implements ServletContainerInitializer, Se
 
         CdiExtension cdiExtension = CdiUtils.getBeanReference(beanManager, CdiExtension.class);
 
-        if (cdiExtension.isHttpAuthenticationMechanismFound()) {
+        // A single CdiExtension instance is shared by the whole application (in an EAR that is the whole EAR, shared
+        // across all its web modules). Decide whether to install the SAM based on whether THIS web module's own
+        // BeanManager can see an HttpAuthenticationMechanism, rather than on application-wide extension state. This
+        // prevents a module without its own mechanism from getting a SAM installed just because a sibling module has one.
+        boolean httpAuthenticationMechanismFound =
+            !beanManager.getBeans(HttpAuthenticationMechanism.class, Any.Literal.INSTANCE).isEmpty();
+
+        if (httpAuthenticationMechanismFound) {
 
             // A SAM must be registered at this point, since the programmatically added
             // Listener is for some reason restricted (not allow) from calling
@@ -104,9 +113,11 @@ public class SamRegistrationInstaller implements ServletContainerInitializer, Se
             ctx.addListener(this);
         }
 
-        // Use servlet api for now. If possible use native security API later
-        if (!cdiExtension.getRolesFromRolesAllowed().isEmpty()) {
-            ctx.declareRoles(cdiExtension.getRolesFromRolesAllowed().toArray(new String[0]));
+        // Use servlet api for now. If possible use native security API later. Declare only the roles collected in the
+        // modules visible from this web module's BeanManager.
+        Set<String> rolesFromRolesAllowed = cdiExtension.getRolesFromRolesAllowed(beanManager);
+        if (!rolesFromRolesAllowed.isEmpty()) {
+            ctx.declareRoles(rolesFromRolesAllowed.toArray(new String[0]));
         }
 
     }
